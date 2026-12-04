@@ -75,7 +75,7 @@ repositories {
 | File | Contents |
 |------|----------|
 | [`FEATURES_OVERVIEW.md`](docs/FEATURES_OVERVIEW.md) | High-level features overview — what the SDK does and supported hardware |
-| [`RFIDSDK_INTEGRATION.md`](docs/RFIDSDK_INTEGRATION.md) | Full integration guide — setup, all API methods, error codes, diagnostics |
+| [`INTEGRATION_GUIDE.md`](docs/INTEGRATION_GUIDE.md) | Full integration guide — setup, all API methods, error codes, diagnostics |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release notes |
 
 ---
