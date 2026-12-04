@@ -79,18 +79,6 @@ repositories {
 
 ---
 
-## Documentation
-
-| File | Contents |
-|------|----------|
-| [`RFIDSDK_INTEGRATION.md`](RFIDSDK_INTEGRATION.md) | Full integration guide — setup, all API methods, error codes, diagnostics |
-| [`AXL_SDK_FEATURES.md`](AXL_SDK_FEATURES.md) | Feature matrix by device module |
-| [`CHANGELOG.md`](CHANGELOG.md) | Full internal changelog |
-| [`CHANGELOG.PUBLIC.md`](CHANGELOG.PUBLIC.md) | Partner-facing release notes |
-| [`TESTING_GUIDE.md`](TESTING_GUIDE.md) | Manual test cases |
-
----
-
 ## Key APIs
 
 | Method | Description |
