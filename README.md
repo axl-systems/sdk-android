@@ -53,7 +53,6 @@ The module ID is reported in `onDeviceIdentified(DeviceInfo)` after every succes
 | Transport | Use case |
 |-----------|----------|
 | USB (default) | POS terminal — full read/checkout/config access |
-| Bluetooth LE | Secondary tablet — config updates only when USB host is active |
 
 ---
 
