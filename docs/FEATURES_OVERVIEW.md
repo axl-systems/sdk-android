@@ -1,182 +1,123 @@
 # axl SDK — Features Overview
 
-**Version 26.2.9**  
-Android SDK for AXL Hardware Device integration over USB and Bluetooth LE
+**Version 26.3.1**  
+Android SDK for AXL Hardware Device integration over USB
 
 ---
 
 ## What is axl SDK?
 
-AXL SDK is an Android library that lets your app communicate with AXL Hardware devices over a **USB cable** or **Bluetooth LE**. It takes care of all the low-level communication details — transport connection, protocol messaging, error handling, and reconnection — so your team can focus on building the POS application, not the hardware layer.
+AXL SDK is an Android library that lets your app communicate with AXL Hardware devices over a **USB cable**. It takes care of all the low-level communication details — transport connection, protocol messaging, error handling, and reconnection — so your team can focus on building the POS application, not the hardware layer.
 
 ---
 
 ## Key Features
 
-### 1. USB Device Connection
+### Plug-and-Play USB Connectivity
 
-Connect to an AXL RFID device with a single method call. The SDK automatically:
-- Detects the device when plugged in
-- Requests USB permission from the user (once)
-- Performs a connection handshake with the device
-- Reports the device type, SKU, and name to your app
-- Returns the device's current configuration immediately on connect
-- Reconnects automatically if the cable is briefly disconnected
-
-Your app receives a simple `onConnected()` or `onDisconnected()` callback — no USB driver code required.
+The SDK detects the connected AXL device automatically when plugged in, handles USB permission with a one-time user prompt, performs the connection handshake, and delivers the device identity and current configuration directly to the app. No USB driver code or hardware knowledge required.
 
 ---
 
-### 2. Bluetooth LE Connectivity — Configuration Only
+### Automatic Device Configuration Loading
 
-Connect to an AXL device over Bluetooth LE to push configuration updates remotely — without a USB cable.
-
-**Important:** BLE connectivity is designed for **configuration updates only**. When a USB tablet is actively connected to the device, the BLE-connected tablet automatically enters config-only mode. Reading (RFID, Barcode, NFC) and checkout are not available over BLE in this scenario.
-
-**How it works:**
-- Scan for nearby AXL devices using `startBleScan()`
-- Already-paired devices appear instantly via `getBondedBleDevices()`
-- Connect to a selected device with `connectBle(macAddress)`
-- On connect, the SDK checks whether a USB host is already active on the device
-- If a USB host is active → SDK fires `onUsbLocked()` — only `sendDeviceConfig()` is permitted
-- When the USB tablet disconnects, the SDK detects this automatically and fires `onUsbUnlocked()` — full access restored
+Every time a connection is established, the SDK immediately delivers the device's current hardware configuration to the application. Settings screens and configuration dialogs can be pre-populated with live device values without any additional fetch request.
 
 ---
 
-### 3. Device Configuration on Connect
+### RFID Tag Scanning
 
-On every successful connection the SDK fires `onDeviceConfigLoaded(JSONObject config)` immediately after `onConnected()` with the device's current hardware configuration.
-
-This means:
-- Your Settings dialog can be pre-populated with live device values automatically
-- No separate "fetch config" command is needed
-- Works the same over both USB and BLE
+Full RFID scanning lifecycle support — start, pause, and resume without losing the collected tag list. The SDK normalises tag data across event formats and delivers each EPC to `onTagDetected(epc)` as it is read.
 
 ---
 
-### 4. RFID Tag Scanning
+### Checkout Transaction Processing
 
-Start, pause, and stop RFID tag scanning at any time.
+Submitting a completed transaction is a single call. The SDK automatically splits large EPC lists into sequential batches, sending each group to the device and waiting for acknowledgement before sending the next. This ensures reliable, high-throughput transactions regardless of tag count.
 
-- **Start** — The device begins scanning and fires `onTagDetected(epc)` for every tag it reads. Tags can be detected many times per second.
-- **Pause** — Scanning is suspended but your collected tag list is preserved. Useful when the cashier needs to review items before checkout.
-- **Stop** — Scanning ends and the full list of scanned EPC tags is sent to the device in one message.
-
-> **BLE restriction:** RFID scanning is blocked when `isUsbLockedByRemote()` is true.
+- **Default batch size:** 20 EPCs per command
+- **Configurable:** batch size can be tuned per deployment
+- **Single confirmation:** the application receives one transaction-confirmed event after all batches complete
 
 ---
 
-### 5. Checkout Transaction — Auto-Batched
+### Barcode Scanning
 
-When the customer is ready to pay, call `checkoutCompleted(transactionId, tags)`. The SDK automatically splits the EPC list into batches and sends them sequentially — protecting the STM device from memory pressure on large reads.
-
-**Batching behaviour:**
-- Default batch size: **20 EPCs per `checkout_complete` command**
-- If total EPCs ≤ batch size → single command (no change in behaviour)
-- If total EPCs > batch size → multiple commands sent sequentially, each waiting for device acknowledgement
-- `onCheckoutConfirmed(txnId)` fires **once** after all batches complete — not per batch
-- Configurable via `SdkConfig.Builder().checkoutBatchSize(n)` — set to `0` to disable batching
-
-Example — 45 EPCs with default batch size 20:
-```
-Batch 1 → checkout_complete [EPC 1–20]   → ack ✓
-Batch 2 → checkout_complete [EPC 21–40]  → ack ✓
-Batch 3 → checkout_complete [EPC 41–45]  → ack ✓
-→ onCheckoutConfirmed("#TX123") fires once
-```
-
-> **BLE restriction:** Checkout is blocked when `isUsbLockedByRemote()` is true.
+Integrated barcode reader support for scanning loyalty cards, product barcodes, or shipping labels — all on the same device and the same connection, delivered through the same event listener.
 
 ---
 
-### 6. Barcode Scanning
+### Live Network Status (AXLF2 and later)
 
-Start and stop an attached barcode scanner. Each scanned barcode triggers `onBarcodeTagDetected(data)` with the raw barcode string. Useful for scanning loyalty cards, shipping labels, or product codes alongside RFID.
-
-> **BLE restriction:** Barcode scanning is blocked when `isUsbLockedByRemote()` is true.
+On AXLF2 and later devices, the SDK can query the device's live network state on demand — wired LAN activity, Wi-Fi connection and SSID, assigned IP address, and internet reachability — all delivered through a single `onNetworkStatusReceived()` callback. Gate the call on `DeviceInfo.hasCapability(moduleId, DeviceInfo.CAP_WIFI)` from `onDeviceIdentified()`.
 
 ---
 
-### 7. NFC Reading
+### Live Device Configuration
 
-Start and stop NFC card reading. Each detected NFC tag triggers `onNfcTagDetected(uid)` with the tag's UID. On new firmware, `onNfcRawDataReceived(uid, tech, rawData)` also fires with the NFC technology type and raw low-level data (e.g. NFC-A identifier, ATQA, SAK). Works alongside RFID on the same device.
+Push hardware settings to the device at any time without a restart. Configurable settings include:
 
-> **BLE restriction:** NFC reading is blocked when `isUsbLockedByRemote()` is true.
+- RFID frequency region (e.g. Indonesia, North America, Europe)
+- Tag air protocol
+- Per-antenna enable/disable and read power
+- Network mode — wired LAN or Wi-Fi (SSID, security type, password)
+- Frequency channel sequence (channel 1–5)
+- Read timing — on-frequency dwell, off-frequency dwell
 
----
-
-### 8. Device Configuration
-
-Push hardware settings to the device at any time — no restart required. **Available over both USB and BLE.** Configurable settings include:
-
-| Setting | Description |
-|---|---|
-| Region | RFID frequency region (e.g. Indonesia = "ID", North America = "NA") |
-| Protocol | Tag protocol (default: GEN2) |
-| Read Power | Antenna transmit power in mdBm |
-| Antennas | Enable/disable individual antenna ports (1–4) |
-| Network | LAN or Wi-Fi (with SSID, security type, password) |
-| Frequency | Hop frequency list, hop time, read on/off timing |
-
-The device acknowledges config updates with `onConfigUpdated()`.
+The device confirms every configuration update, and the SDK surfaces that confirmation to the application.
 
 ---
 
-### 9. Device Health Monitoring
+### Frequency Channel Management
 
-Call `getHealthInfo()` to request a real-time health report from the device. The response (`onHealthInfoReceived`) contains:
-
-- Module temperature (°C) — always present
-- SD card usage: total, used, and free space in MB — present on new firmware only (use `optInt(key, -1)` to detect absence)
-
-Useful for diagnostics and support.
+For supported device types, the SDK translates between simple channel indices (1–5) and the corresponding hardware frequencies automatically. The application works with channel numbers; the SDK handles all frequency resolution internally. No firmware changes and no protocol changes required.
 
 ---
 
-### 10. Device Log Streaming
+### Multi-Antenna Support
 
-When device-side debug logging is active, the firmware streams log entries over USB in real time. Your app receives each entry via `onDeviceLogReceived(level, message, timestamp)` — level can be DEBUG, INFO, WARN, or ERROR. Useful for troubleshooting device-side behaviour without physical access to the hardware.
-
----
-
-### 11. SDK Logging & Diagnostics
-
-The SDK has a built-in logging system with five severity levels (VERBOSE → ERROR). You can:
-
-- Enable verbose debug logging at runtime without restarting the app
-- Set a minimum log level to filter noise
-- Register a live callback to receive log entries as they happen
-- Call `getDiagnosticReport()` to get a snapshot of the recent log buffer — useful for attaching to support tickets
+Supports up to four antenna ports per device. Each antenna is individually configurable — active state and read power — via `sendDeviceConfig()`.
 
 ---
 
-### 12. Error Reporting
+### Device Health Monitoring
 
-All errors surface through a single `onError(message)` callback with a human-readable description and an error code:
+On demand, the SDK requests and delivers a real-time health snapshot from the device. The response always includes RFID module temperature; new firmware also includes SD card usage (total, used, free in MB). Useful for field diagnostics and proactive support without requiring physical access to the hardware.
+
+---
+
+### Live Device Log Streaming
+
+When diagnostic logging is enabled on the device, the firmware streams log entries to the application in real time — level, message, and timestamp. Enables deep troubleshooting without needing direct access to the hardware.
+
+---
+
+### SDK Diagnostics
+
+Built-in SDK logging with five severity levels. Debug logging can be toggled at runtime. A full diagnostic report — the recent log buffer — can be captured in a single call and attached directly to a support ticket.
+
+---
+
+### Structured Error Reporting
+
+All errors surface through a single callback with a human-readable description and a short error code, making it straightforward to display appropriate messages to operators or route errors to a logging backend.
 
 | Code | Situation |
 |---|---|
 | E001 | No device connected |
-| E002 | USB permission was denied |
+| E002 | USB permission denied |
 | E003 | Device did not respond in time |
 | E004 | Device sent a malformed message |
 | E005 | Unknown command received |
-| E006 | SDK used before initialization |
+| E006 | SDK used before initialisation |
 | E007 | Missing required field in a message |
+| E008 | Device reported a hardware-level error (e.g. RF module failure) |
 
 ---
 
-## Transport Comparison
+### Reconnect on Cable Replugged
 
-| Feature | USB | Bluetooth LE |
-|---|---|---|
-| RFID reading | ✓ | ✗ (USB-locked) |
-| Barcode reading | ✓ | ✗ (USB-locked) |
-| NFC reading | ✓ | ✗ (USB-locked) |
-| Checkout | ✓ | ✗ (USB-locked) |
-| Device config update | ✓ | ✓ |
-| Reconnect on replug | ✓ | — |
-| Range | Cable length | ~10 m |
+When the USB cable is replugged, the Android OS fires a USB attach event. The host application handles this to pin the new device path so that when the user taps Connect, the SDK targets the correct port immediately — even if the OS assigned a different device path after re-enumeration.
 
 ---
 
@@ -184,9 +125,7 @@ All errors surface through a single `onError(message)` callback with a human-rea
 
 | Device | Use Case |
 |---|---|
-| **AXL FLAT STM** | Flat countertop POS reader |
-| **AXL BIN** | Bin / container scanning |
-| **AXL GATE** | Portal / gate scanning |
+| **AXL FLAT** | Flat countertop POS reader |
 
 ---
 
@@ -197,31 +136,25 @@ All errors surface through a single `onError(message)` callback with a human-rea
 | Android version | 5.0 and above (API 21+) |
 | Language | Java 11 |
 | USB connection | USB OTG (USB-A to USB-C or Micro-USB) |
-| BLE connection | Bluetooth 4.0+ (optional) |
-| Distribution | AAR file |
+| Distribution | AAR file — drop into any Android project |
 
 ---
 
-## Integration at a Glance
+## Integration Summary
 
-The full integration with a POS app involves four steps:
+Integrating axl SDK into a POS application requires four steps:
 
-1. **Add the SDK** to your Android project (AAR file)
-2. **Initialize** the SDK once when the app starts
-3. **Implement `SdkListener`** to receive events (connected, tag detected, checkout confirmed, USB lock state, errors)
-4. **Call commands** (`connect`, `startReading`, `checkoutCompleted`, `sendDeviceConfig`, etc.) in response to user actions
+1. **Add the SDK** — copy the AAR file into the project
+2. **Initialise** — one call when the app starts
+3. **Implement the event listener** — receive connected, tag detected, checkout confirmed, config loaded, and error events
+4. **Call commands** — connect, start scanning, submit checkout, push config — in response to user actions
 
-No background services, no complex setup, no native code required.
-
----
-
-## What the SDK Does Not Do
-
-- It does not manage your item database or EPC-to-product mapping — that stays in your app.
-- It does not handle payment processing — `checkoutCompleted` only signals the device; payment is your app's responsibility.
-- It does not manage Wi-Fi on the Android device itself — it configures Wi-Fi credentials on the connected RFID hardware.
-- It does not allow RFID reading or checkout over BLE when a USB host is active on the device.
+No background services, no native code, no hardware expertise required.
 
 ---
 
-*For integration details and full API reference, see [README.md](README.md).*
+## What the SDK Does Not Handle
+
+- Item database or EPC-to-product mapping — this stays in the application
+- Payment processing — the SDK signals transaction completion; payment is the application's responsibility
+- Wi-Fi management on the Android device — it configures Wi-Fi credentials on the RFID hardware itself

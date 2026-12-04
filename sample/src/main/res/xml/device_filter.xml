@@ -18,6 +18,8 @@
     <usb-device vendor-id="6790"  product-id="29987" />
     <!-- CH9102 (CH343) VID=0x1A86  PID=0x55D4 -->
     <usb-device vendor-id="6790"  product-id="21972" />
+    <!-- AXL Flat Lite  VID=0x061F  PID=0x3C38 -->
+    <usb-device vendor-id="1567"  product-id="15416" />
     <!-- AXLSYSTEMS AXLECU VID=0x061F  PID=0x3D38 -->
     <usb-device vendor-id="1567"  product-id="15672" />
 </resources>

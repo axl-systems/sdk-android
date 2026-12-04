@@ -32,7 +32,7 @@ import com.axlsystem.axlsdk.Sdk;
  */
 public class SdkCleanupService extends Service {
 
-    private static final String TAG = "SdkCleanupService";
+    private static final String TAG = "SDK CLN SR";
 
     @Override
     public IBinder onBind(Intent intent) {

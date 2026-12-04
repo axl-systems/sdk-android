@@ -1,6 +1,6 @@
 ﻿# AXL SDK - POS Integration Guide
 
-SDK version: **26.2.9**
+SDK version: **26.3.1**
 
 ---
 
@@ -9,19 +9,20 @@ SDK version: **26.2.9**
 1. [Setup](#1-setup)
 2. [Initialization](#2-initialization)
 3. [Connecting via USB](#3-connecting-via-usb)
-4. [Connecting via Bluetooth](#4-connecting-via-bluetooth)
-5. [Implementing SdkListener](#5-implementing-sdklistener)
-6. [Device Config Loaded on Connect](#6-device-config-loaded-on-connect)
-7. [Scanning](#7-scanning)
-8. [Checkout](#8-checkout)
-9. [Updating Device Config](#9-updating-device-config)
-10. [Health & Status](#10-health--status)
-11. [Disconnecting](#11-disconnecting)
-12. [SDK Modes](#12-sdk-modes)
-13. [Error Codes](#13-error-codes)
-14. [USB Auto-Launch](#14-usb-auto-launch)
-15. [Production Diagnostics](#15-production-diagnostics)
-16. [Settings Apply Rules](#16-settings-apply-rules)
+4. [Implementing SdkListener](#4-implementing-sdklistener)
+5. [Device Config Loaded on Connect](#5-device-config-loaded-on-connect)
+6. [Scanning](#6-scanning)
+7. [Checkout](#7-checkout)
+8. [Updating Device Config](#8-updating-device-config)
+9. [Health & Status](#9-health--status)
+10. [Disconnecting](#10-disconnecting)
+11. [SDK Modes](#11-sdk-modes)
+12. [Error Codes](#12-error-codes)
+13. [USB Auto-Launch](#13-usb-auto-launch)
+14. [Production Diagnostics](#14-production-diagnostics)
+15. [Settings Apply Rules](#15-settings-apply-rules)
+16. [AXLF2 Device Features](#16-axlf2-device-features)
+17. [AXLF3 Device Features](#17-axlf3-device-features)
 
 ---
 
@@ -77,15 +78,6 @@ dependencies {
 ```xml
 <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
-<!-- Bluetooth LE (API 31+) -->
-<uses-permission android:name="android.permission.BLUETOOTH_SCAN"
-    android:usesPermissionFlags="neverForLocation" />
-<uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-<!-- Bluetooth LE (API < 31) -->
-<uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-<uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
-
 <activity android:name=".MainActivity">
     <intent-filter>
         <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
@@ -105,7 +97,7 @@ dependencies {
 </resources>
 ```
 
-> VID `1155` = `0x0483` (Embedded controller), PID `22336` = `0x5740` (Serial Adapter Filter).
+> Update `vendor-id` and `product-id` values to match the AXL device variant you are integrating. Refer to the device integration guide for the correct values.
 
 ---
 
@@ -137,7 +129,7 @@ sdk.initialize(context, config)
 | `baudRate` | `115200` | Must match AXL device firmware |
 | `commandTimeoutMs` | `5000` | ms before `E003 COMMAND_TIMEOUT` |
 | `debugLogging` | `false` | Enable in development; disable in production |
-| `checkoutBatchSize` | `20` | EPCs per `checkout_complete`; `0` = no batching |
+| `checkoutBatchSize` | `20` | EPCs per `checkout_complete`; |
 
 > `initialize()` is idempotent - duplicate calls are silently ignored.
 
@@ -149,14 +141,9 @@ sdk.initialize(context, config)
 sdk.connect()
 ```
 
-Internally this:
-1. Opens the USB serial transport and asserts DTR (3 s settle)
-2. Sends `{"type":"SYS","cmd":"connection_sync"}` wrapped in a PacketFramer frame
-3. Waits for `ack_connection_sync` (device identity: `build_version`, `sku`, `device_type`, `usb`)
-4. Immediately fetches device configuration via a separate `device_config` command
-5. Fires `onConnected()` on success, or `onError()` on failure
+The SDK opens the transport, performs a connection handshake with the device, fetches the current device configuration, then fires `onConnected()` on success or `onError()` on failure.
 
-> **POS cold-boot:** POS's USB controller cuts VBUS when the serial port is closed, cold-booting the STM32 firmware (19–24 s to read config from flash). `connect()` transparently retries `connection_sync` up to **12 times** covering ~30 s, so the user never needs to unplug and replug the cable.
+> **POS cold-boot:** Some POS hardware cold-boots the RFID device on USB connect. `connect()` transparently retries to cover the boot window — the user never needs to unplug and replug the cable.
 
 > **ack_connection_sync change (SDK 26.2.9+):** The handshake response no longer includes `config_data`. Device configuration is now fetched automatically via a separate `device_config` / `ack_device_config` exchange immediately after the handshake. `onDeviceConfigLoaded()` still fires after `onConnected()` — the timing is unchanged from the app's perspective.
 
@@ -190,78 +177,7 @@ override fun onDeviceConfigLoaded(config: JSONObject) {
 
 ---
 
-## 4. Connecting via Bluetooth
-
-> **Important:** Bluetooth connectivity is for **configuration updates only**. When the AXL device has an active USB host (another tablet connected via USB cable), the BLE-connected tablet operates in **config-only mode** - reading (RFID, Barcode, NFC) and checkout are blocked. Only `sendDeviceConfig()` is permitted.
-
-### Pairing
-
-Before connecting via BLE, the AXL device must be paired in Android Bluetooth Settings. Press and hold the button on the AXL device until it appears in the Bluetooth scan list, then pair it. AXL devices are identifiable by the `AXL` prefix in the device name.
-
-### Scanning for devices
-
-```kotlin
-// Get already-paired AXL devices instantly (no scan needed)
-val paired: List<BleDeviceInfo> = sdk.getBondedBleDevices()
-
-// Or scan for nearby devices
-sdk.startBleScan()
-// â†’ onBleDeviceFound(device) fires for each device found
-// â†’ onBleScanComplete(devices) fires when scan ends
-
-sdk.stopBleScan()   // stop scan early
-```
-
-### Connecting
-
-```kotlin
-// Connect to a device by MAC address
-sdk.connectBle("AA:BB:CC:DD:EE:FF")
-
-// The SDK reconfigures to BLE transport internally, then calls connect()
-// Fires the same onConnected() / onDeviceIdentified() / onDeviceConfigLoaded() callbacks as USB
-```
-
-### USB lock state
-
-After `onConnected()` fires over BLE, check whether the device already has a USB host active:
-
-```kotlin
-override fun onConnected() {
-    if (sdk.isUsbLockedByRemote) {
-        // Device is in use via USB - config updates only
-        showConfigOnlyMode()
-    }
-}
-
-override fun onUsbLocked() {
-    // A USB host connected to the device while BLE was active
-    showConfigOnlyMode()
-}
-
-override fun onUsbUnlocked() {
-    // USB host disconnected - full access restored
-    showFullAccessMode()
-}
-```
-
-### What changes in config-only mode
-
-| Command | USB | BLE (no USB) | BLE (USB active) |
-|---|---|---|---|
-| `startReading()` | - | - | X blocked |
-| `pauseReading()` | - | - | X blocked |
-| `stopReading()` | - | - | X blocked |
-| `checkoutCompleted()` | - | - | X blocked |
-| `startBarcodeReading()` | - | - | X blocked |
-| `startNfcReading()` | - | - | X blocked |
-| `sendDeviceConfig()` | - | - | - allowed |
-
-Blocked commands dispatch `onError("Device locked by USB host - config updates only")`.
-
----
-
-## 5. Implementing SdkListener
+## 4. Implementing SdkListener
 
 Register with `sdk.setListener(listener)`. All callbacks are delivered on the **main (UI) thread**.
 
@@ -283,16 +199,6 @@ class MainActivity : AppCompatActivity(), SdkListener {
 
     override fun onDeviceConfigLoaded(config: JSONObject) {
         // Device's current hardware config - use to pre-populate Settings dialog
-    }
-
-    // ── USB lock (BLE transport only) ────────────────────────────────────────â”€
-
-    override fun onUsbLocked() {
-        // Device has an active USB host - BLE is config-only
-    }
-
-    override fun onUsbUnlocked() {
-        // USB host disconnected - full BLE access restored
     }
 
     // ── RFID ──────────────────────────────────────────────────────────────────
@@ -326,6 +232,14 @@ class MainActivity : AppCompatActivity(), SdkListener {
         val temp = data.optInt("module_temperature", -1)
     }
 
+    override fun onNetworkStatusReceived(status: JSONObject) {
+        // AXLF2 and later — response to sdk.getNetworkStatus()
+        val lan    = status.optBoolean("lan", false)
+        val wifi   = status.optJSONObject("wifi")
+        val ip     = status.optString("ip", "")
+        val online = status.optBoolean("internet", false)
+    }
+
     override fun onDeviceLogReceived(level: String, message: String, timestamp: String) {
         // Real-time log from device firmware
     }
@@ -335,29 +249,6 @@ class MainActivity : AppCompatActivity(), SdkListener {
     override fun onBarcodeTagDetected(data: String) { /* scanned barcode string */ }
 
     override fun onBarcodeReadingStopped() { }
-
-    // ── NFC ──────────────────────────────────────────────────────────────────â”€
-
-    override fun onNfcTagDetected(uid: String) { /* NFC tag UID */ }
-
-    override fun onNfcRawDataReceived(uid: String, tech: String, rawData: org.json.JSONObject) {
-        // Optional — only fires on new firmware that sends tech/raw_data in card_detected.
-        // rawData keys: "nfca", "isodep", etc. Use rawData.optJSONObject("nfca").
-        // Old hardware never invokes this callback.
-    }
-
-    override fun onNfcReadingStopped() { }
-
-    // ── BLE scan ──────────────────────────────────────────────────────────────
-
-    override fun onBleDeviceFound(device: BleDeviceInfo) {
-        // device.name, .address, .rssi, .bonded
-        // Only called during startBleScan()
-    }
-
-    override fun onBleScanComplete(devices: List<BleDeviceInfo>) {
-        // Scan ended - full result list
-    }
 
     // ── Errors ────────────────────────────────────────────────────────────────
 
@@ -371,7 +262,7 @@ All methods except `onConnected`, `onDisconnected`, `onCommandAcknowledged`, `on
 
 ---
 
-## 6. Device Config Loaded on Connect
+## 5. Device Config Loaded on Connect
 
 On every successful connection the SDK fires `onDeviceConfigLoaded(JSONObject)` shortly after `onConnected()`. The config is fetched via an automatic `device_config` / `ack_device_config` exchange that follows the `connection_sync` handshake — it is no longer bundled inside `ack_connection_sync` . Use this to pre-populate your Settings dialog so the operator always sees the actual device state.
 
@@ -409,9 +300,7 @@ Use this to pre-populate your Settings dialog so the operator always sees the ac
 
 ---
 
-## 7. Scanning
-
-> **BLE restriction:** Scanning commands are blocked when `sdk.isUsbLockedByRemote` is `true`.
+## 6. Scanning
 
 ```kotlin
 sdk.startReading()            // â†’ onCommandAcknowledged("read_start") + onTagDetected() stream
@@ -431,9 +320,7 @@ override fun onTagDetected(epc: String) {
 
 ---
 
-## 8. Checkout
-
-> **BLE restriction:** Checkout is blocked when `sdk.isUsbLockedByRemote` is `true`.
+## 7. Checkout
 
 Call after the operator confirms the transaction. The SDK automatically batches the EPC list and sends multiple `checkout_complete` commands sequentially if needed.
 
@@ -443,7 +330,7 @@ sdk.checkoutCompleted(transactionNo = "#TX847263", epcs = collectedEpcs)
 // â†’ onCheckoutConfirmed("#TX847263") fires once after ALL batches complete
 ```
 
-**Batching** protects the STM device from memory pressure on large reads. The default batch size is **20 EPCs per command** (configurable via `SdkConfig.Builder().checkoutBatchSize(n)`).
+**Batching** protects the device from memory pressure on large reads. The default batch size is **20 EPCs per command** (configurable via `SdkConfig.Builder().checkoutBatchSize(n)`).
 
 Example - 45 EPCs, batch size 20:
 ```
@@ -461,15 +348,15 @@ Validation:
 
 ---
 
-## 9. Updating Device Config
+## 8. Updating Device Config
 
-Push hardware settings to the device at runtime. **Available over both USB and BLE.**
+Push hardware settings to the device at runtime.
 
 ```kotlin
 val config = RfidDeviceConfig.Builder()
     .region("ID")                        // RFID region code
     .protocol("GEN2")
-    .antenna(1, true,  2400)             // (port, active, readPower mdBm)
+    .antenna(1, true,  2400)             // 24.00 dBm (AXLF1/AXLB1: use MAX_READ_POWER_AXLF1)
     .antenna(2, false, 2400)
     .antenna(3, false, 2400)
     .antenna(4, false, 2400)
@@ -483,6 +370,28 @@ val config = RfidDeviceConfig.Builder()
 sdk.sendDeviceConfig(config)
 // â†’ fires onConfigUpdated() on success
 ```
+
+#### Antenna power ranges
+
+`read_power` uses different units depending on the device family:
+
+| Device | Unit | Range | SDK constant |
+|--------|------|-------|--------------|
+| AXLF1 | 1/100 dBm | 0–2400 | `RfidDeviceConfig.MAX_READ_POWER_AXLF1` |
+| AXLB1 | 1/100 dBm | 0–2400 | `RfidDeviceConfig.MAX_READ_POWER_AXLB1` |
+| AXLF2 | dBm (direct) | 0–28 | `RfidDeviceConfig.MAX_READ_POWER_AXLF2` |
+| AXLF3 | dBm (direct) | 0–28 | `RfidDeviceConfig.MAX_READ_POWER_AXLF3` |
+
+```kotlin
+// AXLF2 / AXLF3 — power in direct dBm, range 0–28
+val config = RfidDeviceConfig.Builder()
+    .region("ID")
+    .antenna(1, true, 28)       // 28 dBm (use MAX_READ_POWER_AXLF2 or MAX_READ_POWER_AXLF3)
+    .networkWifi("MySSID", "WPA2", "password")
+    .build()
+```
+
+> Gate the power value on `deviceInfo.moduleId` from `onDeviceIdentified()` — sending an AXLF1-scale value to AXLF2 (or vice-versa) produces incorrect RF output.
 
 ### Network options
 
@@ -507,12 +416,13 @@ When `lan = true` â†’ device uses LAN; WiFi is disabled.
 
 ---
 
-## 10. Health & Status
+## 9. Health & Status
 
 ```kotlin
 sdk.getHealthInfo()       // → onHealthInfoReceived(JSONObject)
 sdk.getReadingStatus()    // → onReaderStatusReceived(Boolean)
 sdk.getDeviceConfig()     // → onDeviceConfigLoaded(JSONObject)  — fetch live device config on demand
+sdk.getNetworkStatus()    // → onNetworkStatusReceived(JSONObject) — AXLF2 and later
 ```
 
 `onHealthInfoReceived` delivers:
@@ -526,9 +436,27 @@ sdk.getDeviceConfig()     // → onDeviceConfigLoaded(JSONObject)  — fetch liv
 
 SD card fields are optional. Use `data.optInt("sd_total_mb", -1)` — a value of `-1` means the field was not present in the payload.
 
+### Network Status (AXLF2 and later)
+
+```kotlin
+sdk.getNetworkStatus()   // → onNetworkStatusReceived(JSONObject)
+```
+
+`onNetworkStatusReceived` delivers:
+
+| Field | Type | Notes |
+|---|---|---|
+| `lan` | Boolean | true when wired LAN is active |
+| `wifi.connected` | Boolean | true when WiFi is connected |
+| `wifi.ssid` | String | connected network name |
+| `ip` | String | device IP address (empty when offline) |
+| `internet` | Boolean | true when internet is reachable |
+
+> Only call `getNetworkStatus()` on AXLF2 and later devices. Gate on `DeviceInfo.hasCapability(deviceInfo.moduleId, DeviceInfo.CAP_WIFI)` from `onDeviceIdentified()`.
+
 ---
 
-## 11. Disconnecting
+## 10. Disconnecting
 
 ### Normal disconnect (user-initiated)
 
@@ -538,7 +466,7 @@ sdk.disconnect()
 
 Asynchronous — submits work to an internal executor and returns immediately. `onDisconnected()` fires on the main thread when complete. If the device is unreachable the disconnect still proceeds. Use this for all normal flows (button tap, settings change, etc.).
 
-> **Disconnect while scanning:** if `disconnect()` is called when the reader is active (mode=SCANNING), the SDK automatically sends `read_stop` (up to 3 attempts, 400 ms gaps) before `disconnect_sync`. Skipping this step buries `disconnect_sync` in the firmware's tag-burst TX queue and causes an E003 timeout. No app-side change is needed — the SDK handles it.
+> **Disconnect while scanning:** if `disconnect()` is called when the reader is active (mode=SCANNING), the SDK automatically stops the reader before disconnecting. No app-side change is needed — the SDK handles it.
 
 ### App close / swipe from recents — `disconnectBlocking()`
 
@@ -584,7 +512,7 @@ override fun onDisconnected() {
 ```
 
 > **Why `disconnectBlocking()` and not `disconnect()` + sleep?**
-> `disconnect()` posts work to `connectExecutor` and returns in ~0 ms. Android kills the process after `onTaskRemoved()` returns before the executor runs. `disconnectBlocking()` sends `read_stop` (up to 3 attempts, 400 ms gaps) then `disconnect_sync` synchronously on the calling thread — the method cannot return until the USB writes complete. Does not fire `SdkListener` callbacks.
+> `disconnect()` is asynchronous — Android kills the process after `onTaskRemoved()` returns before the async work runs. `disconnectBlocking()` runs the full disconnect sequence synchronously on the calling thread and cannot return until the writes complete. Does not fire `SdkListener` callbacks.
 
 > **Why `onStop(isFinishing=true)` and not `onDestroy()`?**
 > `onStop()` runs while the USB port is guaranteed open. By the time `onDestroy()` runs, Android may have already released the USB port at the kernel level, making writes silently fail. `isFinishing` is `false` on a Home press so scanning is not interrupted by normal backgrounding — only swipe-from-recents and Back trigger the disconnect.
@@ -606,24 +534,9 @@ override fun onStop() {
 }
 ```
 
-The SDK's keep-alive optimisation intentionally leaves the USB port open between same-session reconnects (avoids a 3 s DTR settle penalty on each reconnect). Without an explicit `releasePort()` call when the app closes, a second app opening afterward will race against the lingering `UsbDeviceConnection` and get a `COMMAND_TIMEOUT` on `connection_sync`. `releasePort()` is a no-op for BLE/WiFi transports.
+The SDK intentionally keeps the USB port open between same-session reconnects to avoid a settle delay on each reconnect. Without an explicit `releasePort()` call when the app closes, another app opening afterward may get a `COMMAND_TIMEOUT` on connect. ---
 
-### Switching transport at runtime
-
-```kotlin
-sdk.reconfigure(newConfig)   // tears down existing connection
-sdk.connect()                // then reconnect
-```
-
-Or use the convenience method for BLE:
-
-```kotlin
-sdk.connectBle("AA:BB:CC:DD:EE:FF")   // reconfigure + connect in one call
-```
-
----
-
-## 12. SDK Modes
+## 11. SDK Modes
 
 Query with `sdk.currentMode` at any time.
 
@@ -638,7 +551,7 @@ Query with `sdk.currentMode` at any time.
 
 ---
 
-## 13. Error Codes
+## 12. Error Codes
 
 All errors arrive via `onError(String error)`. The string always starts with `[Exxx]`.
 
@@ -651,10 +564,11 @@ All errors arrive via `onError(String error)`. The string always starts with `[E
 | `E005` | `UNSUPPORTED_COMMAND` | Device sent an unrecognized `cmd` value |
 | `E006` | `SDK_NOT_INITIALIZED` | `initialize()` was never called |
 | `E007` | `INVALID_PAYLOAD` | Required field missing (e.g. empty EPC list) |
+| `E008` | `DEVICE_ERROR` | Device reported a hardware-level error (e.g. RF module failure) — transient, scanning typically continues |
 
 ---
 
-## 14. USB Auto-Launch
+## 13. USB Auto-Launch
 
 With the manifest setup from Â§1, Android automatically launches the POS app when the AXL device is plugged in via USB. The `USB_DEVICE_ATTACHED` intent is delivered to `MainActivity` and a USB permission dialog is shown automatically.
 
@@ -671,7 +585,7 @@ override fun onResume() {
 
 ---
 
-## 15. Production Diagnostics
+## 14. Production Diagnostics
 
 The SDK has a built-in logging system with three channels. Understanding which channel is useful when lets you diagnose issues without physical access to the device.
 
@@ -734,7 +648,7 @@ Toggle this via a hidden settings flag, a remote config value, or a support-mode
 
 ### Device-side events via `onDeviceLogReceived`
 
-The STM32 firmware pushes its own log events upstream. These are separate from SDK-internal logs and cover things the SDK itself cannot see (USB receive chunks, firmware alerts, RFID batch summaries):
+The device firmware pushes its own log events upstream. These are separate from SDK-internal logs and cover things the SDK itself cannot see (USB receive chunks, firmware alerts, RFID batch summaries):
 
 ```kotlin
 override fun onDeviceLogReceived(level: String, message: String, timestamp: String) {
@@ -769,14 +683,132 @@ With these three in place, any field failure produces a file you can retrieve wi
 
 ---
 
-## 16. Settings Apply Rules
+## 15. Settings Apply Rules
 
 | Setting | How to apply | Transport |
 |---|---|---|
 | **Baudrate** | `sdk.reconfigure(newConfig)` then `sdk.connect()` - cannot change on live connection | USB only |
-| **Region, Protocol, Antennas, Read Power** | `sdk.sendDeviceConfig(config)` - safe while `CONNECTED` or `PAUSED` | USB + BLE |
-| **WiFi / LAN** | Included in `sendDeviceConfig(config)` via `.networkWifi()` or `.networkLan()` | USB + BLE |
+| **Region, Protocol, Antennas, Read Power** | `sdk.sendDeviceConfig(config)` - safe while `CONNECTED` or `PAUSED` | USB |
+| **WiFi / LAN** | Included in `sendDeviceConfig(config)` via `.networkWifi()` or `.networkLan()` | USB |
+| **output_mode / output_format** | Set via `.outputMode(n)` / `.outputFormat(n)` in `RfidDeviceConfig.Builder` — **AXLF3 only** | USB |
+| **usb_mode** | Set via `.usbMode(n)` in `RfidDeviceConfig.Builder` — **AXLF3 only** | USB |
+| **clear_btn_delay** | Set via `.clearBtnDelay(ms)` in `RfidDeviceConfig.Builder` — **AXLF3 only** | USB |
 | **Checkout Batch Size** | Set in `SdkConfig.Builder().checkoutBatchSize(n)` before `initialize()`, or via Settings dialog | SDK only |
 
 > When `SCANNING` is active, defer `sendDeviceConfig()` until `stopReading()` completes.
+
+---
+
+## 16. AXLF2 Device Features
+
+AXLF2 (module_id `"AXLF2"`) is a newer AXL_FLAT firmware variant with an expanded config set and live network reporting. All standard SDK operations work normally.
+
+Detect the device:
+
+```kotlin
+override fun onDeviceIdentified(deviceInfo: DeviceInfo) {
+    if (DeviceInfo.hasCapability(deviceInfo.moduleId, DeviceInfo.CAP_WIFI)) {
+        // AXLF2 and later — WiFi config and network_status are available
+    }
+}
+```
+
+### Sending AXLF2 config
+
+AXLF2 uses **direct dBm** for antenna power (range 0–28). Do not use the 1/100 dBm scale from AXLF1/AXLB1.
+
+```kotlin
+val config = RfidDeviceConfig.Builder()
+    .region("ID")
+    .antenna(1, true, RfidDeviceConfig.MAX_READ_POWER_AXLF2)   // 28 dBm
+    .networkWifi("MySSID", "WPA2", "password")
+    .build()
+
+sdk.sendDeviceConfig(config)
+// → fires onConfigUpdated() on success
+```
+
+The SDK automatically selects the extended config format (`toFlatLiteJson`) and uses `TYPE_SYS` for the config command on AXLF2 devices — no special handling needed in app code.
+
+### Live network status
+
+```kotlin
+sdk.getNetworkStatus()
+// → fires onNetworkStatusReceived(status)
+
+override fun onNetworkStatusReceived(status: JSONObject) {
+    val lan      = status.optBoolean("lan", false)
+    val internet = status.optBoolean("internet", false)
+    val ip       = status.optString("ip", "")
+    val wifi     = status.optJSONObject("wifi")
+    val ssid     = wifi?.optString("ssid", "") ?: ""
+}
+```
+
+Useful for showing a "Device Offline" banner or diagnosing network issues without needing physical access to the reader.
+
+---
+
+## 17. AXLF3 Device Features
+
+AXLF3 (module_id `"AXLF3"`) includes everything AXLF2 supports plus EPC-to-UPC conversion configuration. These four fields are **AXLF3 only** and are absent from AXLF2.
+
+Detect the device:
+
+```kotlin
+override fun onDeviceIdentified(deviceInfo: DeviceInfo) {
+    val hasEpcUpc = DeviceInfo.hasCapability(deviceInfo.moduleId, DeviceInfo.CAP_EPC_UPC_CONFIG)
+    // Show EPC→UPC settings UI only when hasEpcUpc == true
+}
+```
+
+### output_mode — Tag output format
+
+Controls what value the reader delivers on `tag_detected`.
+
+| Value | Behaviour |
+|---|---|
+| `0` | Raw EPC string (default) |
+| `1` | UPC barcode decoded and delivered automatically (UPC-POS) |
+| `2` | UPC decode triggered per-read (UPC-Manual) |
+
+### output_format — UPC encoding
+
+Applies when `output_mode` is 1 or 2.
+
+| Value | Encoding |
+|---|---|
+| `0` | UPC-A (12 digits) — default |
+| `1` | GTIN-13 (13 digits) |
+| `2` | GTIN-14 (14 digits) |
+
+### usb_mode — USB interface
+
+| Value | Mode |
+|---|---|
+| `0` | HID keyboard — tags typed directly into the host (default) |
+| `1` | Serial CDC — tags delivered via SDK callbacks |
+
+### clear_btn_delay — Clear-button long-press duration
+
+Long-press delay in milliseconds before the clear button action fires. Default: `3000`.
+
+### Sending AXLF3 config
+
+```kotlin
+val config = RfidDeviceConfig.Builder()
+    .outputMode(1)         // AXLF3 only — 0=EPC, 1=UPC-POS, 2=UPC-Manual
+    .outputFormat(0)       // AXLF3 only — 0=UPC-A, 1=GTIN-13, 2=GTIN-14
+    .usbMode(1)            // AXLF3 only — 0=HID, 1=Serial
+    .clearBtnDelay(3000)   // AXLF3 only — ms
+    .region("ID")
+    .antenna(1, true, RfidDeviceConfig.MAX_READ_POWER_AXLF3)   // 28 dBm
+    .networkWifi("MySSID", "WPA2", "password")
+    .build()
+
+sdk.sendDeviceConfig(config)
+// → fires onConfigUpdated() on success
+```
+
+The SDK uses `toFlatLiteJson()` and `TYPE_SYS` for AXLF3, identical to AXLF2. No special handling is needed in app code beyond gating the AXLF3-only fields.
 

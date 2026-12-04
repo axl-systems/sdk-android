@@ -17,7 +17,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.axlsystem.axlsdk.Sdk;
 import com.axlsystem.axlsdk.config.SdkConfig;
 import com.axlsystem.axlsdk.listener.SdkListener;
-import com.axlsystem.axlsdk.model.BleDeviceInfo;
 import com.axlsystem.axlsdk.model.DeviceInfo;
 
 import org.json.JSONObject;
@@ -33,9 +32,10 @@ import java.util.UUID;
  *  - USB connection + device handshake
  *  - USB device attach handling (onNewIntent) for correct port targeting on replug
  *  - Device info and config loaded on connect
+ *  - Capability-based feature gating (moduleId / hasCapability)
  *  - RFID start / pause / stop / checkout (auto-batched)
- *  - USB lock callbacks for BLE config-only mode
- *  - Error handling
+ *  - Network status (AXLF2 and later)
+ *  - Error handling including E008 device errors
  *
  * Use this as a reference when integrating the SDK into your own POS app.
  */
@@ -236,16 +236,22 @@ public class MainActivity extends AppCompatActivity implements SdkListener {
 
     @Override
     public void onDeviceIdentified(DeviceInfo info) {
-        // Fired after onConnected() with device type, SKU, and firmware build version.
-        // Use sdk.getConnectedDeviceName() for the human-readable USB product label
-        // (the iProduct string from the USB descriptor, e.g. "AXL Flat RFID Reader").
-        // info.getDeviceType() is the firmware internal type code (e.g. "AXL_FLAT").
+        // Fired after onConnected() with device type, SKU, firmware version, and moduleId.
+        // Use sdk.getConnectedDeviceName() for the human-readable USB product label.
         String usbName = sdk.getConnectedDeviceName();
         String displayName = (usbName != null && !usbName.isEmpty()) ? usbName : info.getDeviceType();
         String buildStr = info.getBuildVersion().isEmpty()
                 ? "" : "  ·  FW: " + info.getBuildVersion();
         tvDeviceInfo.setText(displayName + "  ·  SKU: " + info.getSku()
-                + "  ·  " + info.getDeviceType() + buildStr);
+                + "  ·  " + info.getModuleId() + buildStr);
+
+        // Gate features on the module's actual capabilities — do not hardcode module IDs.
+        String moduleId = info.getModuleId();
+
+        // Network status is available on AXLF2 and later (CAP_WIFI flag).
+        if (DeviceInfo.hasCapability(moduleId, DeviceInfo.CAP_WIFI)) {
+            sdk.getNetworkStatus(); // → onNetworkStatusReceived()
+        }
     }
 
     @Override
@@ -317,28 +323,6 @@ public class MainActivity extends AppCompatActivity implements SdkListener {
         setStatus("Disconnected — tap Connect to reconnect");
     }
 
-    // ── USB lock — BLE config-only mode ──────────────────────────────────────
-
-    @Override
-    public void onUsbLocked() {
-        // Fired on the BLE-connected tablet when the device reports an active USB host.
-        // Only sendDeviceConfig() is permitted — reading and checkout are blocked.
-        setStatus("BLE — Config Only (USB host is active)");
-        btnStartScan.setEnabled(false);
-        btnPause.setEnabled(false);
-        btnStop.setEnabled(false);
-        btnCheckout.setEnabled(false);
-        Toast.makeText(this, "Config updates only — device in use via USB", Toast.LENGTH_LONG).show();
-    }
-
-    @Override
-    public void onUsbUnlocked() {
-        // Fired when the USB host disconnects — full access restored.
-        setStatus("BLE — Full access restored");
-        btnStartScan.setEnabled(true);
-        btnCheckout.setEnabled(true);
-    }
-
     // ── RFID ──────────────────────────────────────────────────────────────────
 
     @Override
@@ -382,17 +366,6 @@ public class MainActivity extends AppCompatActivity implements SdkListener {
         // Shown only while the reader is active; hidden on read_stop and disconnect.
         tvModuleTemp.setVisibility(View.VISIBLE);
         tvModuleTemp.setText("🌡 RFID Temp: " + tempCelsius + "°C");
-    }
-
-    @Override
-    public void onNfcTagDetected(String uid) {
-        setStatus("NFC — UID: " + uid);
-    }
-
-    @Override
-    public void onNfcRawDataReceived(String uid, String tech, JSONObject rawData) {
-        // Optional — only fires on new firmware. Use rawData.optJSONObject("nfca") etc.
-        setStatus("NFC — UID: " + uid + "  tech: " + tech);
     }
 
     @Override
@@ -442,28 +415,38 @@ public class MainActivity extends AppCompatActivity implements SdkListener {
         // Real-time log stream from device firmware — handle as needed
     }
 
-    // ── BLE scan (optional) ───────────────────────────────────────────────────
+    // ── Network status ────────────────────────────────────────────────────────
 
     @Override
-    public void onBleDeviceFound(BleDeviceInfo device) {
-        // Fires per device during sdk.startBleScan()
-        // Show device.name and device.address in a picker dialog
-    }
+    public void onNetworkStatusReceived(JSONObject status) {
+        // Response to sdk.getNetworkStatus() — AXLF2 and later only.
+        // Gate the call on DeviceInfo.hasCapability(moduleId, DeviceInfo.CAP_WIFI).
+        boolean lan      = status.optBoolean("lan", false);
+        boolean internet = status.optBoolean("internet", false);
+        String  ip       = status.optString("ip", "");
+        JSONObject wifi  = status.optJSONObject("wifi");
+        boolean wifiOn   = wifi != null && wifi.optBoolean("connected", false);
+        String  ssid     = wifi != null ? wifi.optString("ssid", "") : "";
 
-    @Override
-    public void onBleScanComplete(List<BleDeviceInfo> devices) {
-        // Scan ended — show final list if needed
+        String netStr = lan ? "LAN" : wifiOn ? "WiFi (" + ssid + ")" : "No connection";
+        String ipStr  = ip.isEmpty() ? "" : "  ·  IP: " + ip;
+        setStatus("Network: " + netStr + ipStr + (internet ? "  ·  Online" : "  ·  Offline"));
     }
 
     // ── Errors ────────────────────────────────────────────────────────────────
 
     @Override
     public void onError(String error) {
+        if (error.startsWith("[E008]")) {
+            // RF hardware error from device (e.g. TMR_read err) — typically transient.
+            // Log it; scanning may continue. Show a soft warning rather than a blocking dialog.
+            setStatus("Device error (RF): " + error);
+            return;
+        }
         Toast.makeText(this, "SDK Error: " + error, Toast.LENGTH_SHORT).show();
         setStatus("Error: " + error);
         // Re-enable Connect in case this was a connect() failure (btnConnect was disabled
         // on tap and onConnected() never fired to call setButtonStates(true)).
-        // For mid-session errors, also restore scan/pause so the user can retry those.
         btnConnect.setEnabled(true);
         btnPause.setEnabled(true);
         btnStartScan.setEnabled(true);
