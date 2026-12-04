@@ -1,8 +1,8 @@
 # AXL RFID SDK for Android
 
-**Version 26.3.1** · Android 7.0+ (API 24) · Java 11+
+**Version 26.3.1** · Android 5.0+ (API 21) · Java 11+
 
-The AXL SDK connects Android POS applications to AXL RFID readers over USB or Bluetooth LE. It handles transport framing, connection handshakes, command timeouts, retries, and event delivery — the app only deals with high-level calls and listener callbacks.
+The AXL SDK connects Android POS applications to AXL RFID readers over USB. It handles transport framing, connection handshakes, command timeouts, retries, and event delivery — the app only deals with high-level calls and listener callbacks.
 
 ---
 
@@ -48,14 +48,6 @@ The module ID is reported in `onDeviceIdentified(DeviceInfo)` after every succes
 
 ---
 
-## Transport
-
-| Transport | Use case |
-|-----------|----------|
-| USB (default) | POS terminal — full read/checkout/config access |
-
----
-
 ## Setup
 
 Copy `axlsdk.aar` into `app/libs/` and declare the dependency:
@@ -78,6 +70,16 @@ repositories {
 
 ---
 
+## Documentation
+
+| File | Contents |
+|------|----------|
+| [`FEATURES_OVERVIEW.md`](docs/FEATURES_OVERVIEW.md) | High-level features overview — what the SDK does and supported hardware |
+| [`RFIDSDK_INTEGRATION.md`](docs/RFIDSDK_INTEGRATION.md) | Full integration guide — setup, all API methods, error codes, diagnostics |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release notes |
+
+---
+
 ## Key APIs
 
 | Method | Description |
@@ -95,5 +97,4 @@ repositories {
 | `disconnect()` | Graceful async disconnect |
 | `disconnectBlocking()` | Synchronous disconnect (use in onTaskRemoved) |
 | `releasePort()` | Release USB port on app close |
-| `connectBle(mac)` | Switch to BLE and connect |
 | `setTargetUsbDevice(device)` | Pin to specific USB port on multi-port hosts |
